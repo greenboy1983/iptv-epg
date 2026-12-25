@@ -1,0 +1,9 @@
+.git
+.gitignore
+cache
+config
+ssh
+__pycache__
+*.pyc
+*.tar.gz
+.DS_Store

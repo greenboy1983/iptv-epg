@@ -1,0 +1,31 @@
+services:
+  iptv-epg:
+    build: .
+    image: iptv-epg:local
+    container_name: iptv-epg
+    restart: unless-stopped
+    user: "1005:1001"
+    ports:
+      - "8088:8088"
+    environment:
+      TZ: Asia/Shanghai
+      HOME: /tmp
+      EPG_REFRESH_INTERVAL: "14400"
+      EPG_RETRY_INTERVAL: "300"
+      EPG_BR_IP_CHECK_INTERVAL: "300"
+      EPG_MIN_CHANNELS: "120"
+      EPG_ADMIN_LISTEN: "0.0.0.0"
+      EPG_ADMIN_PORT: "8088"
+      EPG_LOG_FILE: "/app/cache/refresh.log"
+      EPG_STATUS_FILE: "/app/cache/status.json"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/api/health', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - /vol1/1005/Applications/nginx/html/iptv:/out
+      - /vol1/1005/Applications/iptv-epg/config/iptv-epg.conf:/app/config/iptv-epg.conf:ro
+      - /vol1/1005/Applications/iptv-epg/ssh:/app/ssh:ro
+      - /vol1/1005/Applications/iptv-epg/cache:/app/cache

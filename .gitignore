@@ -1,0 +1,22 @@
+# 运行数据与缓存
+cache/
+*.log
+*.log.1
+status.json
+
+# 本地配置与密钥（不要提交）
+config/iptv-epg.conf
+ssh/
+*.pem
+*_rsa
+*_ed25519
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# 打包与系统文件
+*.tar.gz
+.DS_Store
