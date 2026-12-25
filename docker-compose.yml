@@ -27,5 +27,4 @@ services:
     volumes:
       - /vol1/1005/Applications/nginx/html/iptv:/out
       - /vol1/1005/Applications/iptv-epg/config/iptv-epg.conf:/app/config/iptv-epg.conf:ro
-      - /vol1/1005/Applications/iptv-epg/ssh:/app/ssh:ro
       - /vol1/1005/Applications/iptv-epg/cache:/app/cache

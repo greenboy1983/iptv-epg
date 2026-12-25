@@ -13,7 +13,7 @@ IPTV EPG / M3U 自动刷新服务（Docker，Python 标准库实现，无第三�
 
 ## 工作方式
 
-1. 通过容器内 `ssh`（专用只读密钥）到 OpenWrt 路由器执行 `ip -4 -o addr show br-iptv`，取得 `br-iptv` 接口当前的运营商内网 IP（`StbIP`）。该 IP 变化或跨日都会触发刷新。
+1. 读取 OpenWrt 路由器 uhttpd CGI 状态页（`EPG_STATUS_URL`，默认 `https://192.168.10.1/cgi-bin/iptv-status?format=ip`，只读、免登录），取得 `br-iptv` 接口当前的运营商内网 IP（`StbIP`）；容器无需 SSH、无需私钥。该 IP 变化或跨日都会触发刷新。
 2. 以 `StbIP` 重放 6 步 EPG HTTP 认证（`auth.jsp` → `index.jsp` → `funcportalauth.jsp` → `frame.jsp` → `frameset_judger.jsp` → `frameset_builder.jsp`），解析全部频道记录。
 3. 拉取参考分组 M3U（`EPG_GROUP_SOURCE`，按 `tvg-id` 匹配），补齐分组、频道号等属性。
 4. 写入 `live-full.m3u`（先校验数量，再原子替换）。
@@ -36,38 +36,24 @@ IPTV EPG / M3U 自动刷新服务（Docker，Python 标准库实现，无第三�
 ### 1. 准备认证配置
 
 ```bash
-mkdir -p config ssh cache out
+mkdir -p config cache out
 cp config/iptv-epg.conf.example config/iptv-epg.conf
 # 编辑 config/iptv-epg.conf，填入 USERID / STBID / AUTHENTICATOR
 chmod 600 config/iptv-epg.conf
 ```
 
-### 2. 准备 SSH 只读密钥
+### 2. （可选）自定义状态页地址
 
-容器需要 SSH 到路由器读取 `br-iptv` 的 IP，建议只授权这一条只读命令：
-
-```bash
-ssh-keygen -t ed25519 -N '' -C iptv-epg-docker -f ssh/id_ed25519
-```
-
-把 `ssh/id_ed25519.pub` 追加到路由器 `/etc/dropbear/authorized_keys`（如需限制命令，可在路由器侧通过 `restrict` / `command` 选项收紧，或在 Dropbear 配置中管理）。
-
-生成 `known_hosts`：
-
-```bash
-ssh-keyscan -t ed25519 192.168.10.1 > ssh/known_hosts
-```
-
-> 注意：部分路由器固件（如 OpenWrt LuCI 保存 Dropbear 配置时）可能重写 `authorized_keys`，若日志出现 `Permission denied (publickey)`，请确认该公钥仍在。
+默认读取路由器 `/cgi-bin/iptv-status?format=ip`（返回 `br-iptv` 的 IPv4 纯文本，支持自签 HTTPS）。路由器端需部署该只读状态页（参考 `router-status/`）；若地址不同，在 compose 环境变量中设置 `EPG_STATUS_URL`。
 
 ### 3. 调整 `docker-compose.yml`
 
 示例中的挂载路径、`user` 与端口按需修改：
 
 - `/vol1/1005/Applications/nginx/html/iptv:/out`：输出目录（需由 nginx/静态服务器对外发布）
-- `config/iptv-epg.conf`、`ssh/`：只读挂入容器
+- `config/iptv-epg.conf`：认证配置，只读挂入容器
 - `cache/`：持久化日志 `refresh.log` 与状态 `status.json`
-- `user: "1005:1001"`：对应宿主机目录属主；容器内已同步写入同名 `billw` 账号供 `ssh` 客户端使用
+- `user: "1005:1001"`：对应宿主机目录属主
 - `8088:8088`：管理页与接口端口
 
 ### 4. 启动
@@ -103,9 +89,7 @@ curl http://127.0.0.1:8088/api/status
 | `EPG_OUT_DIR` | `/out` | 产物输出目录 |
 | `EPG_CACHE_DIR` | `/app/cache` | 缓存目录（参考 M3U 缓存） |
 | `EPG_CONFIG` | `/app/config/iptv-epg.conf` | 认证配置文件 |
-| `EPG_SSH_KEY` | `/app/ssh/id_ed25519` | SSH 私钥 |
-| `EPG_SSH_KNOWN_HOSTS` | `/app/ssh/known_hosts` | SSH known_hosts |
-| `EPG_ROUTER` | `root@192.168.10.1` | 路由器 SSH 目标 |
+| `EPG_STATUS_URL` | `https://192.168.10.1/cgi-bin/iptv-status?format=ip` | 路由器只读状态页地址，返回 `br-iptv` IPv4 纯文本（自签证书不校验证书） |
 | `EPG_REFRESH_INTERVAL` | `14400` | 正常刷新周期（秒） |
 | `EPG_RETRY_INTERVAL` | `300` | 失败/不完整重试间隔（秒） |
 | `EPG_BR_IP_CHECK_INTERVAL` | `300` | 检查 `br-iptv` IP 变化的间隔（秒） |
@@ -142,13 +126,13 @@ curl http://127.0.0.1:8088/api/status
 
 | 现象 | 排查 |
 |---|---|
-| 日志反复 `ssh failed ... Permission denied (publickey)` | 路由器 `authorized_keys` 缺少容器公钥，补回后下一轮（或点手动刷新）即恢复 |
+| 日志 `status page error ...` / `cannot determine br-iptv IPv4 via status page` | 路由器 `uhttpd` 或 `/cgi-bin/iptv-status` 不可用/返回异常；检查路由器状态页是否可访问、`br-iptv` 是否存在 |
 | 日志 `epg.xml NOT updated (only N/M channels have programmes ...)` | 上游当天节目单不全或拉取失败；服务会自动重试，`/api/status` 的 `last_attempt` 可看具体数量 |
 | 日志 `auth failed: no UserToken` | 认证串失效或 `StbIP` 不在运营商白名单（确认路由器 `br-iptv` IP 已更新） |
 | 日志 `config incomplete: missing ...` | `config/iptv-epg.conf` 缺键或权限不可读 |
 
 ## 安全说明
 
-- 仓库**不包含**任何真实账号、认证串、私钥或运行缓存，请勿把 `config/iptv-epg.conf`、`ssh/`、`cache/` 提交入库（已在 `.gitignore` 中忽略）。
+- 仓库**不包含**任何真实账号、认证串或运行缓存，请勿把 `config/iptv-epg.conf`、`cache/` 提交入库（已在 `.gitignore` 中忽略）。
 - 管理接口无内置鉴权，默认对局域网开放；如需公网访问请在前面加反向代理与访问控制。
-- 容器内公钥对路由器应尽量只授予读取 `br-iptv` IP 的最小权限。
+- 容器不需要任何路由器登录凭据：只读访问状态页 `format=ip` 获取 `br-iptv` IP。

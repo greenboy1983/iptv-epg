@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """iptv-epg: 重放 IPTV EPG 认证，刷新 token，生成 live-full.m3u / epg.xml。
 
-运行身份：uid 1005 (billw)。依赖：python3 标准库 + openssh-client（读取路由器 br-iptv IP）。
+运行身份：uid 1005 (billw)。依赖：python3 标准库；通过路由器 uhttpd CGI 状态页获取 br-iptv IP。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import http.cookiejar
 import json
 import os
 import re
-import subprocess
+import ssl
 import sys
 import threading
 import time
@@ -37,9 +37,10 @@ GROUP_SOURCE = os.environ.get("EPG_GROUP_SOURCE", "http://192.168.10.66:8080/ipt
 OUT_DIR = os.environ.get("EPG_OUT_DIR", "/out")
 CACHE_DIR = os.environ.get("EPG_CACHE_DIR", "/app/cache")
 CONFIG_PATH = os.environ.get("EPG_CONFIG", "/app/config/iptv-epg.conf")
-SSH_KEY = os.environ.get("EPG_SSH_KEY", "/app/ssh/id_ed25519")
-SSH_KNOWN_HOSTS = os.environ.get("EPG_SSH_KNOWN_HOSTS", "/app/ssh/known_hosts")
-ROUTER = os.environ.get("EPG_ROUTER", "root@192.168.10.1")
+# 路由器 uhttpd CGI 状态页（只读），?format=ip 返回 br-iptv 当前 IPv4 纯文本
+STATUS_URL = os.environ.get(
+    "EPG_STATUS_URL", "https://192.168.10.1/cgi-bin/iptv-status?format=ip"
+)
 
 REFRESH_INTERVAL = int(os.environ.get("EPG_REFRESH_INTERVAL", "14400"))
 RETRY_INTERVAL = int(os.environ.get("EPG_RETRY_INTERVAL", "300"))
@@ -123,8 +124,13 @@ def get_logs(lines: int = 200) -> list[str]:
 
 
 # --------------------------------------------------------------------------- #
-# 配置与 SSH
+# 配置与 br-iptv IP（读取路由器只读状态页，不登录 SSH）
 # --------------------------------------------------------------------------- #
+_SSL_NO_VERIFY = ssl.create_default_context()
+_SSL_NO_VERIFY.check_hostname = False
+_SSL_NO_VERIFY.verify_mode = ssl.CERT_NONE
+
+
 def load_config() -> dict[str, str]:
     conf: dict[str, str] = {}
     with open(CONFIG_PATH, encoding="utf-8") as f:
@@ -148,27 +154,21 @@ def load_config() -> dict[str, str]:
 
 
 def read_br_ip() -> str | None:
-    cmd = [
-        "ssh",
-        "-i", SSH_KEY,
-        "-o", "IdentitiesOnly=yes",
-        "-o", "BatchMode=yes",
-        "-o", "StrictHostKeyChecking=yes",
-        "-o", f"UserKnownHostsFile={SSH_KNOWN_HOSTS}",
-        "-o", "ConnectTimeout=8",
-        ROUTER,
-        "ip -4 -o addr show br-iptv",
-    ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        req = urllib.request.Request(
+            STATUS_URL, headers={"User-Agent": "iptv-epg/1.0"}
+        )
+        with urllib.request.urlopen(req, timeout=8, context=_SSL_NO_VERIFY) as resp:
+            raw = resp.read(4096)
     except Exception as exc:  # noqa: BLE001
-        log(f"ssh error: {exc}")
+        log(f"status page error ({STATUS_URL}): {exc}")
         return None
-    if proc.returncode != 0:
-        log(f"ssh failed rc={proc.returncode}: {proc.stderr.strip()[:200]}")
+    text = raw.decode("utf-8", "replace").strip()
+    match = re.match(r"^(\d{1,3}(?:\.\d{1,3}){3})$", text)
+    if not match:
+        log(f"status page unexpected body: {text[:120]!r}")
         return None
-    match = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", proc.stdout)
-    return match.group(1) if match else None
+    return match.group(1)
 
 
 # --------------------------------------------------------------------------- #
@@ -781,7 +781,7 @@ def refresh_once(trigger: str = "scheduled") -> dict[str, object]:
         conf = load_config()
         ip = read_br_ip()
         if not ip:
-            raise RuntimeError("cannot determine br-iptv IPv4 via ssh")
+            raise RuntimeError(f"cannot determine br-iptv IPv4 via status page ({STATUS_URL})")
         result["br_ip"] = ip
         log(f"br-iptv ip={ip}")
 
@@ -924,7 +924,7 @@ def run_probe(n: int) -> int:
     try:
         conf = load_config()
         ip = read_br_ip()
-        print(f"PROBE ssh br-iptv ip: {ip}")
+        print(f"PROBE status page br-iptv ip: {ip}")
         if not ip:
             return 1
         session, token, exp, channels = epg_login(conf, ip)
