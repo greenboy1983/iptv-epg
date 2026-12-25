@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""iptv-epg: 重放 IPTV EPG 认证，刷新 token，生成 live.m3u / live-full.m3u / epg.xml。
+"""iptv-epg: 重放 IPTV EPG 认证，刷新 token，生成 live-full.m3u / epg.xml。
 
 运行身份：uid 1005 (billw)。依赖：python3 标准库 + openssh-client（读取路由器 br-iptv IP）。
 """
@@ -575,26 +575,6 @@ def clean_display(name: str) -> str:
     return name.replace(",", "，").replace('"', "'")
 
 
-def build_live_m3u(channels: list[dict]) -> str:
-    lines = ["#EXTM3U"]
-    for ch in channels:
-        name = clean_display(ch["display_name"])
-        group = clean_display(ch["group"])
-        attrs = []
-        if ch["chno"]:
-            attrs.append(f'tvg-chno="{ch["chno"]}"')
-        attrs.append(f'tvg-id="{ch["id"]}"')
-        attrs.append(f'tvg-name="{name}"')
-        attrs.append(f'group-title="{group}"')
-        lines.append(f"#EXTINF:-1 {' '.join(attrs)},{name}")
-        lines.extend(EXTVLCOPT_LINES)
-        url = ch["rtsp"] or udp_url(ch)
-        if not url:
-            raise RuntimeError(f"channel without url: {ch['id']}")
-        lines.append(url)
-    return "\n".join(lines) + "\n"
-
-
 def build_live_full_m3u(channels: list[dict]) -> str:
     lines = ["#EXTM3U"]
     for ch in channels:
@@ -751,7 +731,7 @@ def set_running(trigger: str) -> None:
 
 def output_status() -> dict[str, dict[str, object]]:
     result: dict[str, dict[str, object]] = {}
-    for name in ("live.m3u", "live-full.m3u", "epg.xml"):
+    for name in ("live-full.m3u", "epg.xml"):
         path = os.path.join(OUT_DIR, name)
         try:
             st = os.stat(path)
@@ -823,12 +803,6 @@ def refresh_once(trigger: str = "scheduled") -> dict[str, object]:
 
         today = datetime.now(CST).date().isoformat()
         result["day"] = today
-
-        # live.m3u (GB18030)
-        live_text = build_live_m3u(channels)
-        live_stats = validate_m3u(live_text, len(channels), n_rtsp, 0)
-        write_atomic("live.m3u", live_text.encode("gb18030", "replace"))
-        log(f"published live.m3u: {live_stats}")
 
         # live-full.m3u (UTF-8)
         full_text = build_live_full_m3u(channels)

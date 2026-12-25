@@ -6,7 +6,6 @@ IPTV EPG / M3U 自动刷新服务（Docker，Python 标准库实现，无第三�
 
 | 文件 | 编码 | 用途 |
 |---|---|---|
-| `live.m3u` | GB18030 | 通用播放列表：支持时移的频道输出 `rtsp://`（经 rtp2httpd 转发），其余输出组播 `/udp/` 地址 |
 | `live-full.m3u` | UTF-8 | 全量 `/udp/` 播放列表，时移频道附带 `catchup="default"` 与 `catchup-source` 回看模板 |
 | `epg.xml` | UTF-8 (XMLTV) | 当天节目单，供 TV Station 等播放器显示与回看 |
 
@@ -17,7 +16,7 @@ IPTV EPG / M3U 自动刷新服务（Docker，Python 标准库实现，无第三�
 1. 通过容器内 `ssh`（专用只读密钥）到 OpenWrt 路由器执行 `ip -4 -o addr show br-iptv`，取得 `br-iptv` 接口当前的运营商内网 IP（`StbIP`）。该 IP 变化或跨日都会触发刷新。
 2. 以 `StbIP` 重放 6 步 EPG HTTP 认证（`auth.jsp` → `index.jsp` → `funcportalauth.jsp` → `frame.jsp` → `frameset_judger.jsp` → `frameset_builder.jsp`），解析全部频道记录。
 3. 拉取参考分组 M3U（`EPG_GROUP_SOURCE`，按 `tvg-id` 匹配），补齐分组、频道号等属性。
-4. 写入 `live.m3u` 与 `live-full.m3u`（先校验数量，再原子替换）。
+4. 写入 `live-full.m3u`（先校验数量，再原子替换）。
 5. 逐频道拉取当天节目单并生成 `epg.xml`；有效频道数达到 `EPG_MIN_CHANNELS` 才替换旧文件，否则保留旧文件并按失败重试。
 6. 循环调度：启动即刷新；正常每 `EPG_REFRESH_INTERVAL`（默认 4 小时）刷新一次；失败或 EPG 不完整时每 `EPG_RETRY_INTERVAL`（默认 300 秒）重试；每 5 分钟检查 `br-iptv` IP 是否变化。
 
@@ -81,7 +80,6 @@ curl http://127.0.0.1:8088/api/status
 
 发布后的产物路径示例：
 
-- `http://<host>:<port>/iptv/live.m3u`
 - `http://<host>:<port>/iptv/live-full.m3u`
 - `http://<host>:<port>/iptv/epg.xml`
 
